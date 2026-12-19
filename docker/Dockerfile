@@ -8,7 +8,7 @@ RUN case "${NUVO_CLIENT_WITH_HTTPS}" in ON|OFF) ;; *) exit 2 ;; esac \
     && dpkg-query -W -f='${Package}\t${Version}\n' > /tmp/base-packages.tsv \
     && https_deps=() \
     && if [[ "${NUVO_CLIENT_WITH_HTTPS}" == ON ]]; then \
-         https_deps=(libboost-system-dev libssl-dev libc-ares-dev); fi \
+         https_deps=(libboost-dev libssl-dev libc-ares-dev); fi \
     && printf '%s\n' "${https_deps[@]}" > /tmp/requested-https-packages.txt \
     && apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build python3-colcon-common-extensions \
@@ -32,7 +32,7 @@ ARG NUVO_CLIENT_WITH_HTTPS
 RUN dpkg-query -W -f='${Package}\t${Version}\n' > /tmp/base-packages.tsv \
     && https_deps=() \
     && if [[ "${NUVO_CLIENT_WITH_HTTPS}" == ON ]]; then \
-         https_deps=(libboost-system1.83.0 libssl3t64 libc-ares2); fi \
+         https_deps=(libssl3t64 libc-ares2); fi \
     && printf '%s\n' "${https_deps[@]}" > /tmp/requested-https-packages.txt \
     && apt-get update && apt-get install -y --no-install-recommends \
     "${https_deps[@]}" \

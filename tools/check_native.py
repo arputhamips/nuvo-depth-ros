@@ -14,6 +14,8 @@ def status_errors(status):
     errors = []
     if status.get('status') != 'running':
         errors.append('Native status is not running; inspect the native service journal.')
+    if status.get('uncalibrated_raw_only') is True:
+        errors.append('Native daemon is running in --uncalibrated-raw-only mode; complete calibration activation before launching ROS.')
     if status.get('trigger_hardware_timed') is not True or status.get('trigger_source') != 'rp1-pio-pwm':
         errors.append('Native capture is not using RP1 PIO PWM. See docs/native-startup.md.')
     return errors

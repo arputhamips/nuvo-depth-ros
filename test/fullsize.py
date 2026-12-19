@@ -191,7 +191,8 @@ def main():
                       cyclonedds_uri=os.environ.get('CYCLONEDDS_URI'),
                       fastdds_profile=os.environ.get('FASTDDS_DEFAULT_PROFILES_FILE'),
                       cloud_bytes=COUNT * 12, depth_bytes=COUNT * 4,
-                      host_kernel_limits={name: Path('/proc/sys/net/' + path).read_text().strip()
+                      host_kernel_limits={name: (Path('/proc/sys/net/' + path).read_text().strip()
+                                                 if Path('/proc/sys/net/' + path).is_file() else 'unavailable')
                           for name, path in [('rmem_max', 'core/rmem_max'), ('wmem_max', 'core/wmem_max'),
                                              ('ipfrag_high_thresh', 'ipv4/ipfrag_high_thresh')]},
                       ip_reassembly_before=ip_reassembly())

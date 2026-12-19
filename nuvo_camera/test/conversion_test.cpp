@@ -280,3 +280,21 @@ TEST(Conversion, RejectsUnrepresentableRosDisparityMetadata) {
   f.disparity_constraints->accepted_max_px = 16777217.;
   EXPECT_THROW(nuvo_camera::disparity(f, std_msgs::msg::Header{}), std::invalid_argument);
 }
+TEST(Conversion, DisparityMasksZeroOrNegativeEffectiveDisparityWhenOffsetNegative) {
+  auto f = frame({0.F, 3.F, std::numeric_limits<float>::quiet_NaN()});
+  f.products.front().kind = "disparity";
+  f.matching_geometry->left_projection[2] = 1.;
+  f.matching_geometry->right_projection =
+      {100, 0, -1, -10, 0, 200, 2, 0, 0, 0, 1, 0};
+  f.matching_geometry->baseline_m = .1;
+  f.disparity_constraints = nuvo::client::DisparityConstraints{
+      0., 64., .0625, {0, 0, 3, 1}};
+  auto* validity = const_cast<std::byte*>(f.products[1].bytes.data());
+  validity[0] = std::byte{1};
+  validity[1] = std::byte{1};
+  const auto out = nuvo_camera::disparity(f, std_msgs::msg::Header{});
+  EXPECT_FLOAT_EQ(out.min_disparity, -2.F);
+  EXPECT_FLOAT_EQ(out.max_disparity, 62.F);
+  EXPECT_TRUE(std::isnan(at(out.image.data, 0)));
+  EXPECT_FLOAT_EQ(at(out.image.data, 4), 1.F);
+}

@@ -12,8 +12,9 @@ class NativeStatus(unittest.TestCase):
     def test_requires_running_hardware_timed_capture(self):
         valid = dict(status='running', trigger_source='rp1-pio-pwm', trigger_hardware_timed=True)
         self.assertEqual(check_native.status_errors(valid), [])
+        self.assertEqual(check_native.status_errors(dict(valid, uncalibrated_raw_only=False)), [])
         for update in ({'status': 'stopped'}, {'trigger_hardware_timed': False},
-                       {'trigger_source': 'userspace-gpio'}):
+                       {'trigger_source': 'userspace-gpio'}, {'uncalibrated_raw_only': True}):
             self.assertTrue(check_native.status_errors(dict(valid, **update)))
         self.assertTrue(check_native.status_errors({}))
 

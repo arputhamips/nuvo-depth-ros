@@ -460,7 +460,7 @@ build:
 ```bash
 sudo apt update
 sudo apt install -y build-essential cmake ninja-build \
-  python3-colcon-common-extensions nlohmann-json3-dev libboost-system-dev \
+  python3-colcon-common-extensions nlohmann-json3-dev libboost-dev \
   libssl-dev libc-ares-dev ros-jazzy-rclcpp-components ros-jazzy-sensor-msgs \
   ros-jazzy-diagnostic-msgs ros-jazzy-stereo-msgs ros-jazzy-rosgraph-msgs \
   ros-jazzy-ament-cmake-gtest ros-jazzy-rmw-cyclonedds-cpp
@@ -498,7 +498,7 @@ The target supplies its headers, C++20 requirement and transitive dependencies.
 Ordinary topic consumers need only the standard message packages they use;
 `nuvo_camera_msgs` is needed only for capture metadata.
 
-For a local/replay-only source build, omit `libboost-system-dev`, `libssl-dev`
+For a local/replay-only source build, omit `libboost-dev`, `libssl-dev`
 and `libc-ares-dev` from the dependency command and add
 `-DNUVO_CLIENT_WITH_HTTPS=OFF` to the CMake arguments.
 For Docker use `sudo docker compose --env-file docker/.env -f docker/compose.yaml build --build-arg NUVO_CLIENT_WITH_HTTPS=OFF`.
