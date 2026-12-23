@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "upstream_repository": "https://github.com/arputhamips/nuvo-depth",
-  "upstream_base_commit": "cb826f2a4f14b59fed81032ba1fb0fe9f485b94f",
+  "upstream_base_commit": "aa143f0869f45b5e81489f9df860bdcfacbabcaa",
   "sdk_version": "0.2.0",
   "files": {
     "CMakeLists.txt": {
@@ -26,7 +26,7 @@
     },
     "include/nuvo/client.hpp": {
       "upstream_path": "sdk/cpp/include/nuvo/client.hpp",
-      "sha256": "3e48963217166bc93e53d4174f9aa25f8e98bb371edb1a13bc821d91f4343b4b"
+      "sha256": "db6906a9d8f916cbe914f0aa2a469a1141588c5d85f0b73ed2ac8f70ff248857"
     },
     "private/depthd/wire_protocol.hpp": {
       "upstream_path": "include/depthd/wire_protocol.hpp",
@@ -38,7 +38,7 @@
     },
     "src/frame.cpp": {
       "upstream_path": "sdk/cpp/src/frame.cpp",
-      "sha256": "e8cd8d54b1890e657703c4dc6c2e33934aa9ac84b4297cfab12aab5375663da1"
+      "sha256": "402581c1ac0ab7e31e2d741d2a7bf11d686a98cc2776100229df8c6ecd163a15"
     },
     "src/https.cpp": {
       "upstream_path": "sdk/cpp/src/https.cpp",
@@ -50,7 +50,7 @@
     },
     "src/local.cpp": {
       "upstream_path": "sdk/cpp/src/local.cpp",
-      "sha256": "3cad5ca9fb9bc74fba2338dcd8a1b1b0f5d71909f36e4ab3f2c652d9d46e1646"
+      "sha256": "10dabaeefc9e8a46f2ae946ea525510215b9e9b4490dcce3b3febb05ae89f40d"
     },
     "src/replay.cpp": {
       "upstream_path": "sdk/cpp/src/replay.cpp",
@@ -78,10 +78,10 @@
     },
     "tests/transports.py": {
       "upstream_path": "sdk/cpp/tests/transports.py",
-      "sha256": "dc5918b8ac7038d14fb431ac8f2732e3b27fe446798fa6604ea619a36823e79c"
+      "sha256": "384a644913947889b6a681c8b57d19dffdaca12258a4ca4706f87f50fa43494b"
     }
   },
   "source_normalization": "Declared text closure exported with LF line endings",
   "source_state": "content-addressed working tree; base commit is not an assertion that exported changes are committed",
-  "content_sha256": "c320d6f1df73ae62557b4cc1225f202de794ae8bdd38e3f57b37a5990e4a85f1"
+  "content_sha256": "5a56be573c77ecb602fb7010d43d30c72a6089467b3e9dffb29ed090bd53a96c"
 }

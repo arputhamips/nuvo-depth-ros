@@ -13,13 +13,23 @@ struct Images {
   sensor_msgs::msg::Image depth, validity;
   sensor_msgs::msg::CameraInfo camera_info;
 };
-struct RayTable {
+class RayTable {
+ public:
+  RayTable() = default;
+
+ private:
   std::uint32_t width{};
   std::uint32_t height{};
   unsigned stride{};
   std::array<double, 4> intrinsics{};
   std::vector<float> x_ray;
   std::vector<float> y_ray;
+
+  friend sensor_msgs::msg::PointCloud2 cloud(const Images&, unsigned,
+                                             RayTable&);
+  friend sensor_msgs::msg::PointCloud2 cloud(const nuvo::client::Frame&,
+                                             const std_msgs::msg::Header&,
+                                             unsigned, RayTable&);
 };
 [[nodiscard]] Images convert(const nuvo::client::Frame& frame,
                              const std_msgs::msg::Header& header);
@@ -44,4 +54,9 @@ struct RectifiedImage {
 [[nodiscard]] sensor_msgs::msg::PointCloud2 cloud(const Images& images,
                                                 unsigned stride,
                                                 RayTable& cache);
+// Zero-copy PointCloud2 generation directly from a validated Frame without
+// allocating intermediate ROS depth/validity Image buffers.
+[[nodiscard]] sensor_msgs::msg::PointCloud2 cloud(
+    const nuvo::client::Frame& frame, const std_msgs::msg::Header& header,
+    unsigned stride, RayTable& cache);
 }  // namespace nuvo_camera

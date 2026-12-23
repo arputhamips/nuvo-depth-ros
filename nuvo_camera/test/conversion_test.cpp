@@ -363,7 +363,10 @@ TEST(Conversion, VerifiedFrameFastPathAndCachedRayTableWithinOneUlpAndOverflowNa
   nuvo_camera::RayTable cache;
   const auto pts1 = nuvo_camera::cloud(fast_images, 1, cache);
   const auto pts2 = nuvo_camera::cloud(fast_images, 1, cache);
+  const auto pts_direct =
+      nuvo_camera::cloud(decoded, std_msgs::msg::Header{}, 1, cache);
   EXPECT_EQ(pts1.data, pts2.data);
+  EXPECT_EQ(pts1.data, pts_direct.data);
   const auto& p = fast_images.camera_info.p;
   for (unsigned col : {0U, 2U}) {
     const float expected_x =

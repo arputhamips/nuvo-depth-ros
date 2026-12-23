@@ -6,6 +6,9 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 namespace nuvo_camera {
 namespace {
 void write(std::vector<std::uint8_t>& bytes, std::size_t offset, float value) {
@@ -264,7 +267,41 @@ sensor_msgs::msg::PointCloud2 cloud(const Images& images, unsigned stride,
     if constexpr (std::endian::native == std::endian::little) {
       auto* const row_out = reinterpret_cast<float*>(
           out.data.data() + static_cast<std::size_t>(row) * out.row_step);
-      for (unsigned column = 0; column < out.width; ++column) {
+      unsigned column = 0;
+#if defined(__ARM_NEON)
+      if ((stride == 1U || stride == 2U) &&
+          (reinterpret_cast<std::uintptr_t>(depth_row) % alignof(float) == 0U)) {
+        const auto* const z_ptr = reinterpret_cast<const float*>(depth_row);
+        const float32x4_t v_zero = vdupq_n_f32(0.0F);
+        const float32x4_t v_yray = vdupq_n_f32(y_ray);
+        const float32x4_t v_nan = vdupq_n_f32(invalid);
+        const uint32x4_t v_exp = vdupq_n_u32(0x7F800000U);
+        const auto is_finite_f32 = [&](const float32x4_t val) noexcept {
+          return vmvnq_u32(
+              vceqq_u32(vandq_u32(vreinterpretq_u32_f32(val), v_exp), v_exp));
+        };
+        for (; column + 4U <= out.width; column += 4U) {
+          const float32x4_t vz =
+              stride == 1U
+                  ? vld1q_f32(z_ptr + column)
+                  : vuzp1q_f32(vld1q_f32(z_ptr + column * 2U),
+                               vld1q_f32(z_ptr + column * 2U + 4U));
+          const float32x4_t vxr = vld1q_f32(x_rays + column);
+          const float32x4_t vx = vmulq_f32(vxr, vz);
+          const float32x4_t vy = vmulq_f32(v_yray, vz);
+          const uint32x4_t ok = vandq_u32(
+              vcgtq_f32(vz, v_zero),
+              vandq_u32(is_finite_f32(vz),
+                        vandq_u32(is_finite_f32(vx), is_finite_f32(vy))));
+          float32x4x3_t xyz;
+          xyz.val[0] = vbslq_f32(ok, vx, v_nan);
+          xyz.val[1] = vbslq_f32(ok, vy, v_nan);
+          xyz.val[2] = vbslq_f32(ok, vz, v_nan);
+          vst3q_f32(row_out + column * 3U, xyz);
+        }
+      }
+#endif
+      for (; column < out.width; ++column) {
         float z{};
         std::memcpy(
             &z, depth_row + static_cast<std::size_t>(column) * stride * 4U,
@@ -298,5 +335,154 @@ sensor_msgs::msg::PointCloud2 cloud(const Images& images, unsigned stride,
 sensor_msgs::msg::PointCloud2 cloud(const Images& images, unsigned stride) {
   RayTable cache;
   return cloud(images, stride, cache);
+}
+
+sensor_msgs::msg::PointCloud2 cloud(const nuvo::client::Frame& frame,
+                                    const std_msgs::msg::Header& header,
+                                    unsigned stride, RayTable& cache) {
+  if (!stride) throw std::invalid_argument("point stride must be positive");
+  const auto* depth = frame.find("depth");
+  const auto* validity = frame.find("validity");
+  if (!depth || !validity || !frame.matching_geometry)
+    throw std::invalid_argument(
+        "depth, validity and matching calibration geometry are required");
+  const auto w = depth->grid.width, h = depth->grid.height;
+  const auto& g = *frame.matching_geometry;
+  const auto pixels = static_cast<std::size_t>(w) * h;
+  if (!w || !h || depth->format != "float32_le" ||
+      validity->format != "uint8" || validity->grid.width != w ||
+      validity->grid.height != h || g.grid.width != w || g.grid.height != h ||
+      w > std::numeric_limits<std::uint32_t>::max() / 4 ||
+      pixels > std::numeric_limits<std::size_t>::max() / 4 ||
+      depth->bytes.size() != pixels * 4 || validity->bytes.size() != pixels)
+    throw std::invalid_argument(
+        "measurement products disagree with calibrated grid");
+  const auto& p = g.left_projection;
+  validate_projection(p);
+
+  sensor_msgs::msg::PointCloud2 out;
+  out.header = header;
+  out.height = (h + stride - 1U) / stride;
+  out.width = (w + stride - 1U) / stride;
+  out.is_bigendian = false;
+  out.is_dense = false;
+  out.point_step = 12;
+  if (out.width > std::numeric_limits<std::uint32_t>::max() / out.point_step)
+    throw std::invalid_argument("XYZ row step overflows");
+  out.row_step = out.width * out.point_step;
+  for (unsigned i = 0; i < 3; ++i) {
+    sensor_msgs::msg::PointField field;
+    field.name = i == 0 ? "x" : (i == 1 ? "y" : "z");
+    field.offset = i * 4;
+    field.datatype = sensor_msgs::msg::PointField::FLOAT32;
+    field.count = 1;
+    out.fields.push_back(field);
+  }
+  const auto bytes = static_cast<std::uint64_t>(out.row_step) * out.height;
+  if (bytes > std::numeric_limits<std::size_t>::max())
+    throw std::invalid_argument("XYZ buffer exceeds addressable size");
+  out.data.resize(static_cast<std::size_t>(bytes));
+
+  const std::array<double, 4> desired_intrinsics{p[0], p[2], p[5], p[6]};
+  if (cache.width != w || cache.height != h || cache.stride != stride ||
+      cache.intrinsics != desired_intrinsics ||
+      cache.x_ray.size() != out.width || cache.y_ray.size() != out.height) {
+    cache.width = w;
+    cache.height = h;
+    cache.stride = stride;
+    cache.intrinsics = desired_intrinsics;
+    cache.x_ray.resize(out.width);
+    cache.y_ray.resize(out.height);
+    for (unsigned column = 0; column < out.width; ++column) {
+      cache.x_ray[column] = static_cast<float>(
+          (static_cast<double>(column * stride) - p[2]) / p[0]);
+    }
+    for (unsigned row = 0; row < out.height; ++row) {
+      cache.y_ray[row] = static_cast<float>(
+          (static_cast<double>(row * stride) - p[6]) / p[5]);
+    }
+  }
+
+  const auto invalid = std::numeric_limits<float>::quiet_NaN();
+  const float* const x_rays = cache.x_ray.data();
+  const float* const y_rays = cache.y_ray.data();
+  const bool verified = frame.measurements_verified();
+  for (unsigned row = 0; row < out.height; ++row) {
+    const auto v = row * stride;
+    const float y_ray = y_rays[row];
+    const auto* const depth_row =
+        depth->bytes.data() + static_cast<std::size_t>(v) * w * 4U;
+    const auto* const val_row =
+        validity->bytes.data() + static_cast<std::size_t>(v) * w;
+    if constexpr (std::endian::native == std::endian::little) {
+      auto* const row_out = reinterpret_cast<float*>(
+          out.data.data() + static_cast<std::size_t>(row) * out.row_step);
+      unsigned column = 0;
+#if defined(__ARM_NEON)
+      if (verified && (stride == 1U || stride == 2U) &&
+          (reinterpret_cast<std::uintptr_t>(depth_row) % alignof(float) == 0U)) {
+        const auto* const z_ptr = reinterpret_cast<const float*>(depth_row);
+        const float32x4_t v_zero = vdupq_n_f32(0.0F);
+        const float32x4_t v_yray = vdupq_n_f32(y_ray);
+        const float32x4_t v_nan = vdupq_n_f32(invalid);
+        const uint32x4_t v_exp = vdupq_n_u32(0x7F800000U);
+        const auto is_finite_f32 = [&](const float32x4_t val) noexcept {
+          return vmvnq_u32(
+              vceqq_u32(vandq_u32(vreinterpretq_u32_f32(val), v_exp), v_exp));
+        };
+        for (; column + 4U <= out.width; column += 4U) {
+          const float32x4_t vz =
+              stride == 1U
+                  ? vld1q_f32(z_ptr + column)
+                  : vuzp1q_f32(vld1q_f32(z_ptr + column * 2U),
+                               vld1q_f32(z_ptr + column * 2U + 4U));
+          const float32x4_t vxr = vld1q_f32(x_rays + column);
+          const float32x4_t vx = vmulq_f32(vxr, vz);
+          const float32x4_t vy = vmulq_f32(v_yray, vz);
+          const uint32x4_t ok = vandq_u32(
+              vcgtq_f32(vz, v_zero),
+              vandq_u32(is_finite_f32(vz),
+                        vandq_u32(is_finite_f32(vx), is_finite_f32(vy))));
+          float32x4x3_t xyz;
+          xyz.val[0] = vbslq_f32(ok, vx, v_nan);
+          xyz.val[1] = vbslq_f32(ok, vy, v_nan);
+          xyz.val[2] = vbslq_f32(ok, vz, v_nan);
+          vst3q_f32(row_out + column * 3U, xyz);
+        }
+      }
+#endif
+      for (; column < out.width; ++column) {
+        const auto col_idx = static_cast<std::size_t>(column) * stride;
+        float z{};
+        std::memcpy(&z, depth_row + col_idx * 4U, sizeof(float));
+        const bool code_ok =
+            verified || std::to_integer<std::uint8_t>(val_row[col_idx]) == 1U;
+        const float x = x_rays[column] * z;
+        const float y = y_ray * z;
+        const bool valid = code_ok && z > 0.0F && std::isfinite(z) &&
+                           std::isfinite(x) && std::isfinite(y);
+        row_out[column * 3U] = valid ? x : invalid;
+        row_out[column * 3U + 1U] = valid ? y : invalid;
+        row_out[column * 3U + 2U] = valid ? z : invalid;
+      }
+    } else {
+      for (unsigned column = 0; column < out.width; ++column) {
+        const auto col_idx = static_cast<std::size_t>(column) * stride;
+        const auto z = read(depth_row + col_idx * 4U);
+        const bool code_ok =
+            verified || std::to_integer<std::uint8_t>(val_row[col_idx]) == 1U;
+        const auto offset =
+            (static_cast<std::size_t>(row) * out.width + column) * 12;
+        const auto x = x_rays[column] * z;
+        const auto y = y_ray * z;
+        const bool valid = code_ok && z > 0.0F && std::isfinite(z) &&
+                           std::isfinite(x) && std::isfinite(y);
+        write(out.data, offset, valid ? x : invalid);
+        write(out.data, offset + 4, valid ? y : invalid);
+        write(out.data, offset + 8, valid ? z : invalid);
+      }
+    }
+  }
+  return out;
 }
 }  // namespace nuvo_camera

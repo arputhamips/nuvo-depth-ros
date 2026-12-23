@@ -264,6 +264,14 @@ class NuvoCamera::Impl {
             current->cancel();
             break;
           }
+          if (lazy_ && !has_consumers() && source_kind_ == "replay" &&
+              !resume_replay())
+            break;
+          if (lazy_ && !has_consumers() && source_kind_ != "replay") {
+            idle = true;
+            current->cancel();
+            break;
+          }
           if (source_kind_ != "replay") {
             const auto desired_products = demanded_products();
             if (subscription_.products != desired_products) {
@@ -277,14 +285,6 @@ class NuvoCamera::Impl {
                 break;
               }
             }
-          }
-          if (lazy_ && !has_consumers() && source_kind_ == "replay" &&
-              !resume_replay())
-            break;
-          if (lazy_ && !has_consumers() && source_kind_ != "replay") {
-            idle = true;
-            current->cancel();
-            break;
           }
           auto frame = current->next();
           if (!frame) {
@@ -501,12 +501,28 @@ class NuvoCamera::Impl {
     };
     if (needs_depth() && requested("depth")) {
       prepare("depth", [&] {
-        auto prepared_images = convert(frame, header);
-        auto prepared_points = consumers(points_)
-            ? std::optional(cloud(prepared_images, static_cast<unsigned>(stride_), ray_table_)) : std::nullopt;
-        images = std::move(prepared_images);
-        point_cloud = std::move(prepared_points);
-        available |= 1;
+        const bool want_images =
+            enable_depth_ &&
+            (!lazy_ || consumers(depth_) || consumers(validity_) ||
+             consumers(info_) || consumers(metadata_));
+        const bool want_points =
+            consumers(points_) || (enable_points_ && !lazy_);
+        if (want_images) {
+          auto prepared_images = convert(frame, header);
+          auto prepared_points =
+              want_points
+                  ? std::optional(cloud(prepared_images,
+                                        static_cast<unsigned>(stride_),
+                                        ray_table_))
+                  : std::nullopt;
+          images = std::move(prepared_images);
+          point_cloud = std::move(prepared_points);
+          available |= 1;
+        } else if (want_points) {
+          point_cloud = cloud(frame, header, static_cast<unsigned>(stride_),
+                              ray_table_);
+          available |= 1;
+        }
       });
     }
     if (needs_left() && requested("left_rectified")) {
@@ -574,13 +590,11 @@ class NuvoCamera::Impl {
         message.clock = metadata.header.stamp;
         clock_->publish(message);
       }
-      if (images) {
-        if (point_cloud) points_->publish(std::move(*point_cloud));
-        if (enable_depth_) {
-          info_->publish(images->camera_info);
-          validity_->publish(std::move(images->validity));
-          depth_->publish(std::move(images->depth));
-        }
+      if (point_cloud) points_->publish(std::move(*point_cloud));
+      if (images && enable_depth_) {
+        info_->publish(images->camera_info);
+        validity_->publish(std::move(images->validity));
+        depth_->publish(std::move(images->depth));
       }
       if (left_image) {
         left_info_->publish(left_image->camera_info);
