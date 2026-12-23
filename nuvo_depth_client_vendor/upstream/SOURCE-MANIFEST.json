@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "upstream_repository": "https://github.com/arputhamips/nuvo-depth",
-  "upstream_base_commit": "83b0228f3f4602cd43345b245b937d24f65bcc0b",
+  "upstream_base_commit": "a2e44a04d1650119e850eb434396ed3ec5280cda",
   "sdk_version": "0.2.0",
   "files": {
     "CMakeLists.txt": {
@@ -14,7 +14,7 @@
     },
     "NOTICE": {
       "upstream_path": "NOTICE",
-      "sha256": "9fd1aa10add6263dac3e5be372a513be0f82476362df0b499a4410eff4c135b9"
+      "sha256": "9fa8fe4a75b16eff6d413a08d7c1933db69a18b8d08724a4c2131cf7ec2ee686"
     },
     "README.md": {
       "upstream_path": "sdk/cpp/README.md",
@@ -83,5 +83,5 @@
   },
   "source_normalization": "Declared text closure exported with LF line endings",
   "source_state": "content-addressed working tree; base commit is not an assertion that exported changes are committed",
-  "content_sha256": "0a8c6abae067682b9d73e89780f8f7227a74f2e11d38dbbb595d042524ce815c"
+  "content_sha256": "c320d6f1df73ae62557b4cc1225f202de794ae8bdd38e3f57b37a5990e4a85f1"
 }
