@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "upstream_repository": "https://github.com/arputhamips/nuvo-depth",
-  "upstream_base_commit": "38667c8d42be15338c5a43cb50d0b9135ea248bb",
+  "upstream_base_commit": "e91a902a04f137cc1cf421207ac3e0c852972527",
   "sdk_version": "0.2.0",
   "files": {
     "CMakeLists.txt": {
