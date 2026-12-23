@@ -264,10 +264,19 @@ class NuvoCamera::Impl {
             current->cancel();
             break;
           }
-          if (source_kind_ != "replay" && subscription_.products != demanded_products()) {
-            idle = true;
-            current->cancel();
-            break;
+          if (source_kind_ != "replay") {
+            const auto desired_products = demanded_products();
+            if (subscription_.products != desired_products) {
+              auto updated = subscription_;
+              updated.products = desired_products;
+              if (current->set_demand(updated)) {
+                subscription_ = std::move(updated);
+              } else {
+                idle = true;
+                current->cancel();
+                break;
+              }
+            }
           }
           if (lazy_ && !has_consumers() && source_kind_ == "replay" &&
               !resume_replay())
@@ -494,7 +503,7 @@ class NuvoCamera::Impl {
       prepare("depth", [&] {
         auto prepared_images = convert(frame, header);
         auto prepared_points = consumers(points_)
-            ? std::optional(cloud(prepared_images, static_cast<unsigned>(stride_))) : std::nullopt;
+            ? std::optional(cloud(prepared_images, static_cast<unsigned>(stride_), ray_table_)) : std::nullopt;
         images = std::move(prepared_images);
         point_cloud = std::move(prepared_points);
         available |= 1;
@@ -705,6 +714,7 @@ class NuvoCamera::Impl {
   bool allow_provisional_{}, enable_depth_{true}, enable_points_{}, enable_left_{}, enable_right_{}, enable_disparity_{}, lazy_{}, loop_{},
       publish_clock_{}, segment_{};
   int stride_{};
+  RayTable ray_table_;
   double speed_{}, max_age_{};
   std::unique_ptr<FramePolicy> policy_;
   std::int64_t source_base_{}, ros_base_{}, last_source_time_{}, last_stamp_{};

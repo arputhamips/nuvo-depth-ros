@@ -298,3 +298,92 @@ TEST(Conversion, DisparityMasksZeroOrNegativeEffectiveDisparityWhenOffsetNegativ
   EXPECT_TRUE(std::isnan(at(out.image.data, 0)));
   EXPECT_FLOAT_EQ(at(out.image.data, 4), 1.F);
 }
+TEST(Conversion, VerifiedFrameFastPathAndCachedRayTableWithinOneUlpAndOverflowNaN) {
+  const std::string meta =
+      "{\"schema_version\":1,\"capture_epoch\":1,\"capture_sequence\":7,"
+      "\"configuration_epoch\":1,\"capture_time_ns\":1000,\"capture_clock\":"
+      "\"boottime\",\"device_uuid\":\"11111111111111111111111111111111\","
+      "\"run_uuid\":\"22222222222222222222222222222222\","
+      "\"calibration_sha256\":\""
+      "3333333333333333333333333333333333333333333333333333333333333333\","
+      "\"calibration_authority\":1,\"depth_unit\":\"metres\","
+      "\"depth_convention\":\"optical_axis_z\","
+      "\"image_grid\":{\"width\":3,\"height\":1,\"reference_width\":3,"
+      "\"reference_height\":1,\"x_scale_to_reference\":1.0,"
+      "\"y_scale_to_reference\":1.0,\"x_offset_to_reference\":0.0,"
+      "\"y_offset_to_reference\":0.0},"
+      "\"matching_grid\":{\"width\":3,\"height\":1,\"reference_width\":3,"
+      "\"reference_height\":1,\"x_scale_to_reference\":1.0,"
+      "\"y_scale_to_reference\":1.0,\"x_offset_to_reference\":0.0,"
+      "\"y_offset_to_reference\":0.0},"
+      "\"calibration_geometry\":{\"image\":{\"left_projection\":[441.79166212,"
+      "0.0,1.25,0.0,0.0,441.79166212,0.5,0.0,0.0,0.0,1.0,0.0],"
+      "\"right_projection\":[441.79166212,0.0,1.25,-44.179166212,0.0,"
+      "441.79166212,0.5,0.0,0.0,0.0,1.0,0.0],\"reprojection\":[1.0,0.0,0.0,"
+      "-1.25,0.0,1.0,0.0,-0.5,0.0,0.0,0.0,441.79166212,0.0,0.0,10.0,0.0],"
+      "\"baseline_m\":0.1},\"matching\":{\"left_projection\":[441.79166212,"
+      "0.0,1.25,0.0,0.0,441.79166212,0.5,0.0,0.0,0.0,1.0,0.0],"
+      "\"right_projection\":[441.79166212,0.0,1.25,-44.179166212,0.0,"
+      "441.79166212,0.5,0.0,0.0,0.0,1.0,0.0],\"reprojection\":[1.0,0.0,0.0,"
+      "-1.25,0.0,1.0,0.0,-0.5,0.0,0.0,0.0,441.79166212,0.0,0.0,10.0,0.0],"
+      "\"baseline_m\":0.1}},\"selected_products\":40,\"available_products\":40,"
+      "\"products\":[{\"kind\":\"depth\",\"format\":\"float32_le\",\"width\":3,"
+      "\"height\":1,\"offset\":0,\"length\":12},{\"kind\":\"validity\","
+      "\"format\":\"uint8\",\"width\":3,\"height\":1,\"offset\":12,\"length\":3}]}";
+  std::vector<std::byte> wire(32 + meta.size() + 15);
+  std::memcpy(wire.data(), "NUV1", 4);
+  wire[5] = std::byte{1};
+  wire[9] = std::byte{5};
+  const auto mlen = static_cast<std::uint32_t>(meta.size());
+  for (unsigned i = 0; i < 4; ++i)
+    wire[12 + i] = std::byte((mlen >> (8U * (3U - i))) & 255U);
+  wire[23] = std::byte{15};
+  wire[31] = std::byte{1};
+  std::memcpy(wire.data() + 32, meta.data(), meta.size());
+  const std::array<float, 3> z_vals{1.75F, std::numeric_limits<float>::quiet_NaN(), 3.25F};
+  for (unsigned j = 0; j < 3; ++j) {
+    const auto bits = std::bit_cast<std::uint32_t>(z_vals[j]);
+    for (unsigned i = 0; i < 4; ++i)
+      wire[32 + meta.size() + j * 4 + i] = std::byte((bits >> (8U * i)) & 255U);
+  }
+  wire[32 + meta.size() + 12] = std::byte{1};
+  wire[32 + meta.size() + 13] = std::byte{6};
+  wire[32 + meta.size() + 14] = std::byte{1};
+
+  const auto decoded = nuvo::client::decode_frame(wire);
+  EXPECT_TRUE(decoded.measurements_verified());
+  const auto fast_images = nuvo_camera::convert(decoded, std_msgs::msg::Header{});
+  EXPECT_FLOAT_EQ(at(fast_images.depth.data, 0), 1.75F);
+  EXPECT_TRUE(std::isnan(at(fast_images.depth.data, 4)));
+  EXPECT_FLOAT_EQ(at(fast_images.depth.data, 8), 3.25F);
+  EXPECT_EQ(fast_images.validity.data, (std::vector<std::uint8_t>{1, 6, 1}));
+
+  nuvo_camera::RayTable cache;
+  const auto pts1 = nuvo_camera::cloud(fast_images, 1, cache);
+  const auto pts2 = nuvo_camera::cloud(fast_images, 1, cache);
+  EXPECT_EQ(pts1.data, pts2.data);
+  const auto& p = fast_images.camera_info.p;
+  for (unsigned col : {0U, 2U}) {
+    const float expected_x =
+        static_cast<float>(((static_cast<double>(col) - p[2]) / p[0]) * z_vals[col]);
+    const float expected_y =
+        static_cast<float>(((0.0 - p[6]) / p[5]) * z_vals[col]);
+    const auto ulp_diff = [](float a, float b) {
+      const auto ia = std::bit_cast<std::int32_t>(a);
+      const auto ib = std::bit_cast<std::int32_t>(b);
+      return std::abs(ia - ib);
+    };
+    EXPECT_LE(ulp_diff(at(pts2.data, col * 12), expected_x), 1);
+    EXPECT_LE(ulp_diff(at(pts2.data, col * 12 + 4), expected_y), 1);
+  }
+
+  // Overflow on x_ray * z (when |x_ray| > 1 and z is near FLT_MAX) clamps XYZ to NaN.
+  auto overflow_f = frame({3.0e38F, 2.0F, 3.0e38F});
+  overflow_f.matching_geometry->left_projection = {0.25, 0, 0, 0, 0, 0.25, 0, 0, 0, 0, 1, 0};
+  const auto overflow_img = nuvo_camera::convert(overflow_f, std_msgs::msg::Header{});
+  const auto overflow_pts = nuvo_camera::cloud(overflow_img, 1, cache);
+  // col=2: x_ray = 2 / 0.25 = 8.0, 8.0 * 3e38F = +inf -> clamped to NaN.
+  EXPECT_TRUE(std::isnan(at(overflow_pts.data, 24)));
+  EXPECT_TRUE(std::isnan(at(overflow_pts.data, 28)));
+  EXPECT_TRUE(std::isnan(at(overflow_pts.data, 32)));
+}

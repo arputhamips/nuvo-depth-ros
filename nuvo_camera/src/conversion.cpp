@@ -98,6 +98,14 @@ Images convert(const nuvo::client::Frame& frame,
   output.validity.step = w;
   output.depth.data.resize(pixels * 4);
   output.validity.data.resize(pixels);
+  if constexpr (std::endian::native == std::endian::little) {
+    if (frame.measurements_verified()) {
+      std::memcpy(output.depth.data.data(), depth->bytes.data(), pixels * 4);
+      std::memcpy(output.validity.data.data(), validity->bytes.data(), pixels);
+      output.camera_info = camera_info(g, header);
+      return output;
+    }
+  }
   for (std::size_t i = 0; i < pixels; ++i) {
     const auto code = std::to_integer<std::uint8_t>(validity->bytes[i]);
     const auto value = read(depth->bytes.data() + 4 * i);
@@ -186,7 +194,8 @@ stereo_msgs::msg::DisparityImage disparity(
   out.valid_window.do_rectify = false;
   return out;
 }
-sensor_msgs::msg::PointCloud2 cloud(const Images& images, unsigned stride) {
+sensor_msgs::msg::PointCloud2 cloud(const Images& images, unsigned stride,
+                                    RayTable& cache) {
   if (stride < 1 || stride > 16)
     throw std::invalid_argument("point cloud stride must be 1..16");
   const auto& depth = images.depth;
@@ -222,30 +231,72 @@ sensor_msgs::msg::PointCloud2 cloud(const Images& images, unsigned stride) {
   if (bytes > std::numeric_limits<std::size_t>::max())
     throw std::invalid_argument("XYZ buffer exceeds addressable size");
   out.data.resize(static_cast<std::size_t>(bytes));
-  // The column ray is shared across rows. Compute divisions once per column
-  // and row instead of twice for every output point.
-  std::vector<double> columns(out.width);
-  for (unsigned column = 0; column < out.width; ++column)
-    columns[column] = (column * stride - p[2]) / p[0];
+
+  const std::array<double, 4> desired_intrinsics{p[0], p[2], p[5], p[6]};
+  if (cache.width != depth.width || cache.height != depth.height ||
+      cache.stride != stride || cache.intrinsics != desired_intrinsics ||
+      cache.x_ray.size() != out.width || cache.y_ray.size() != out.height) {
+    cache.width = depth.width;
+    cache.height = depth.height;
+    cache.stride = stride;
+    cache.intrinsics = desired_intrinsics;
+    cache.x_ray.resize(out.width);
+    cache.y_ray.resize(out.height);
+    for (unsigned column = 0; column < out.width; ++column) {
+      cache.x_ray[column] = static_cast<float>(
+          (static_cast<double>(column * stride) - p[2]) / p[0]);
+    }
+    for (unsigned row = 0; row < out.height; ++row) {
+      cache.y_ray[row] = static_cast<float>(
+          (static_cast<double>(row * stride) - p[6]) / p[5]);
+    }
+  }
+
   const auto invalid = std::numeric_limits<float>::quiet_NaN();
+  const float* const x_rays = cache.x_ray.data();
+  const float* const y_rays = cache.y_ray.data();
   for (unsigned row = 0; row < out.height; ++row) {
     const auto v = row * stride;
-    const auto y_ray = (v - p[6]) / p[5];
-    for (unsigned column = 0; column < out.width; ++column) {
-      const auto z = read(reinterpret_cast<const std::byte*>(depth.data.data()) +
-                          static_cast<std::size_t>(v) * depth.step +
-                          column * stride * 4);
-      const auto offset =
-          (static_cast<std::size_t>(row) * out.width + column) * 12;
-      const auto x = static_cast<float>(columns[column] * z);
-      const auto y = static_cast<float>(y_ray * z);
-      const bool valid = z > 0 && std::isfinite(z) && std::isfinite(x) &&
-                         std::isfinite(y);
-      write(out.data, offset, valid ? x : invalid);
-      write(out.data, offset + 4, valid ? y : invalid);
-      write(out.data, offset + 8, valid ? z : invalid);
+    const float y_ray = y_rays[row];
+    const auto* const depth_row =
+        reinterpret_cast<const std::byte*>(depth.data.data()) +
+        static_cast<std::size_t>(v) * depth.step;
+    if constexpr (std::endian::native == std::endian::little) {
+      auto* const row_out = reinterpret_cast<float*>(
+          out.data.data() + static_cast<std::size_t>(row) * out.row_step);
+      for (unsigned column = 0; column < out.width; ++column) {
+        float z{};
+        std::memcpy(
+            &z, depth_row + static_cast<std::size_t>(column) * stride * 4U,
+            sizeof(float));
+        const float x = x_rays[column] * z;
+        const float y = y_ray * z;
+        const bool valid = z > 0.0F && std::isfinite(z) && std::isfinite(x) &&
+                           std::isfinite(y);
+        row_out[column * 3U] = valid ? x : invalid;
+        row_out[column * 3U + 1U] = valid ? y : invalid;
+        row_out[column * 3U + 2U] = valid ? z : invalid;
+      }
+    } else {
+      for (unsigned column = 0; column < out.width; ++column) {
+        const auto z = read(depth_row + column * stride * 4);
+        const auto offset =
+            (static_cast<std::size_t>(row) * out.width + column) * 12;
+        const auto x = x_rays[column] * z;
+        const auto y = y_ray * z;
+        const bool valid = z > 0.0F && std::isfinite(z) && std::isfinite(x) &&
+                           std::isfinite(y);
+        write(out.data, offset, valid ? x : invalid);
+        write(out.data, offset + 4, valid ? y : invalid);
+        write(out.data, offset + 8, valid ? z : invalid);
+      }
     }
   }
   return out;
+}
+
+sensor_msgs::msg::PointCloud2 cloud(const Images& images, unsigned stride) {
+  RayTable cache;
+  return cloud(images, stride, cache);
 }
 }  // namespace nuvo_camera
